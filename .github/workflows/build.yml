@@ -1,18 +1,24 @@
-# MaliDriver CI — Build PanVK + kbase adapter para Android arm64
-# Disparado manualmente: gh workflow run build.yml -f mesa_tag=mesa-24.2.0
+# MaliDriver CI — Build PanVK upstream (DRM backend) for Android arm64
+# Disparado manualmente: gh workflow run build.yml -f mesa_tag=mesa-24.2.8
 # Runner: ubuntu-latest (GitHub hospedado, franquia gratuita)
+#
+# IMPORTANTE: Este workflow compila APENAS PanVK upstream com backend DRM.
+# O adaptador kbase (necessário para rodar no Android real) NÃO está implementado aqui.
+# Requer investigação separada de IOCTLs kbase reais no kernel do dispositivo (DEC-003).
+# Ver mali-kbase skill para auditoria de compatibilidade.
 
-name: Build MaliDriver (PanVK + kbase)
+name: Build PanVK Upstream (DRM backend)
 
 on:
   workflow_dispatch:
     inputs:
       mesa_tag:
-        description: 'Tag/branch Mesa para clonar (ex: mesa-24.2.0, 24.2, main)'
+        description: 'Tag/branch Mesa para clonar (ex: mesa-24.2.8, 24.2, main)'
         required: true
-        default: 'mesa-24.2.0'
+        default: 'mesa-24.2.8'
         type: choice
         options:
+          - mesa-24.2.8
           - mesa-24.2.0
           - 24.2
           - main
@@ -41,7 +47,7 @@ concurrency:
 
 jobs:
   build:
-    name: Build arm64 (API ${{ github.event.inputs.api_level }})
+    name: Build PanVK arm64 (API ${{ github.event.inputs.api_level }})
     runs-on: ubuntu-latest
     timeout-minutes: 60
     permissions:
@@ -70,8 +76,8 @@ jobs:
           sudo apt-get install -y -qq \
             cmake ninja-build python3 python3-pip python3-venv \
             pkg-config libwayland-dev libx11-xcb-dev libxrandr-dev \
-            libdrm-dev libvulkan-dev vulkan-validationlayers-dev \
-            spirv-tools libclc-dev clang lld llvm
+            libdrm-dev libvulkan-dev \
+            spirv-tools clang lld llvm
 
       - name: Setup Android NDK
         uses: android-actions/setup-android@v3
@@ -91,8 +97,8 @@ jobs:
           git log -1 --oneline
           git describe --tags 2>/dev/null || echo "No tag"
 
-      # ===== CONFIGURE MESA (PanVK only, no DRM) =====
-      - name: Configure Mesa (PanVK Bifrost)
+      # ===== CONFIGURE MESA (PanVK only, DRM backend) =====
+      - name: Configure Mesa (PanVK Bifrost DRM backend)
         working-directory: ${{ env.MESA_DIR }}
         run: |
           # Meson cross-file para Android NDK arm64
@@ -122,12 +128,13 @@ jobs:
           sed -i "s|\${ANDROID_NDK_HOME}|$ANDROID_NDK_HOME|g" cross-android-arm64.meson
           sed -i "s|\${API_LEVEL}|$API_LEVEL|g" cross-android-arm64.meson
 
-          # Configura Meson para PanVK apenas (sem DRM, sem Gallium)
+          # Configura Meson para PanVK apenas (backend DRM/Panfrost upstream)
+          # NOTA: DRM backend NÃO funciona no Android kbase — requer adaptador separado
           meson setup build-android \
             --cross-file cross-android-arm64.meson \
             --prefix="${INSTALL_DIR}" \
             -Dvulkan-drivers=panvk \
-            -Dgallium-drivers= \
+            -Dgallium-drivers=panfrost \
             -Dplatforms= \
             -Ddri3=disabled \
             -Degl=disabled \
@@ -148,544 +155,35 @@ jobs:
           cd build-android
           ninja -j$(nproc) vulkan-drivers/panvk/libvulkan_panvk.so 2>&1 | tail -50
 
-      # ===== BUILD KBASE ADAPTER (nosso wrapper) =====
-      - name: Build kbase adapter
+      # ===== VERIFY BUILD OUTPUT =====
+      - name: Verify PanVK library
         run: |
-          mkdir -p "${BUILD_DIR}/kbase-adapter"
-          cd "${BUILD_DIR}/kbase-adapter"
-
-          # CMake para nosso wrapper kbase
-          cat > CMakeLists.txt << 'EOF'
-          cmake_minimum_required(VERSION 3.22)
-          project(mali_kbase_adapter LANGUAGES C CXX)
-
-          set(CMAKE_C_STANDARD 11)
-          set(CMAKE_CXX_STANDARD 17)
-          set(CMAKE_ANDROID_NDK ${ANDROID_NDK_HOME})
-          set(CMAKE_ANDROID_ARCH_ABI arm64-v8a)
-          set(CMAKE_ANDROID_NATIVE_API_LEVEL ${API_LEVEL})
-          set(CMAKE_SYSTEM_NAME Android)
-          set(CMAKE_SYSTEM_VERSION ${API_LEVEL})
-
-          # Flags
-          set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -fPIC -DANDROID -D__ANDROID_API__=${API_LEVEL}")
-          set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -fPIC -DANDROID -D__ANDROID_API__=${API_LEVEL} -std=c++17")
-          set(CMAKE_SHARED_LINKER_FLAGS "${CMAKE_SHARED_LINKER_FLAGS} -fuse-ld=lld -Wl,--no-undefined -Wl,-z,noexecstack")
-
-          # Sources
-          add_library(kbase_adapter SHARED
-            ${CMAKE_SOURCE_DIR}/../src/kbase/kbase_adapter.c
-            ${CMAKE_SOURCE_DIR}/../src/kbase/kbase_ioctl.c
-            ${CMAKE_SOURCE_DIR}/../src/kbase/kbase_fence.c
-            ${CMAKE_SOURCE_DIR}/../src/kbase/kbase_memory.c
-          )
-
-          target_include_directories(kbase_adapter PRIVATE
-            ${CMAKE_SOURCE_DIR}/../src/kbase
-            ${MESA_DIR}/src/panvk
-            ${MESA_DIR}/src/panfrost
-            ${MESA_DIR}/include
-          )
-
-          # Link contra libvulkan_panvk.so e libs Android
-          target_link_libraries(kbase_adapter
-            ${MESA_DIR}/build-android/src/panvk/libvulkan_panvk.so
-            log android dl m
-          )
-
-          set_target_properties(kbase_adapter PROPERTIES
-            OUTPUT_NAME "vulkan_mali_custom"
-            PREFIX "lib"
-            SUFFIX ".so"
-            POSITION_INDEPENDENT_CODE ON
-          )
-          EOF
-
-          # Cria fontes stub por enquanto (serão implementados depois)
-          mkdir -p "${BUILD_DIR}/src/kbase"
-          cat > "${BUILD_DIR}/src/kbase/kbase_adapter.h" << 'HEADEREOF'
-          #ifndef MALI_KBASE_ADAPTER_H
-          #define MALI_KBASE_ADAPTER_H
-
-          #include <vulkan/vulkan.h>
-          #include <stdint.h>
-          #include <stdbool.h>
-
-          #ifdef __cplusplus
-          extern "C" {
-          #endif
-
-          // Forward declarations
-          struct kbase_device;
-          struct kbase_queue;
-          struct kbase_bo;
-          struct kbase_fence;
-
-          // Device management
-          struct kbase_device* kbase_device_open(void);
-          void kbase_device_close(struct kbase_device* dev);
-          VkResult kbase_device_get_properties(struct kbase_device* dev, VkPhysicalDeviceProperties* props);
-          VkResult kbase_device_get_features(struct kbase_device* dev, VkPhysicalDeviceFeatures* feats);
-          VkResult kbase_device_get_memory_properties(struct kbase_device* dev, VkPhysicalDeviceMemoryProperties* mem);
-
-          // Queue management
-          struct kbase_queue* kbase_queue_create(struct kbase_device* dev, uint32_t family_index, uint32_t queue_index);
-          void kbase_queue_destroy(struct kbase_queue* queue);
-          VkResult kbase_queue_submit(struct kbase_queue* queue, uint32_t submit_count, const VkSubmitInfo* submits, struct kbase_fence* fence);
-          VkResult kbase_queue_wait_idle(struct kbase_queue* queue);
-
-          // Buffer/Object management
-          struct kbase_bo* kbase_bo_alloc(struct kbase_device* dev, uint64_t size, uint32_t flags, uint64_t* gpu_addr);
-          void kbase_bo_free(struct kbase_bo* bo);
-          void* kbase_bo_map(struct kbase_bo* bo);
-          void kbase_bo_unmap(struct kbase_bo* bo);
-
-          // Fence/Sync
-          struct kbase_fence* kbase_fence_create(struct kbase_device* dev);
-          void kbase_fence_destroy(struct kbase_fence* fence);
-          VkResult kbase_fence_wait(struct kbase_fence* fence, uint64_t timeout_ns);
-          int kbase_fence_get_fd(struct kbase_fence* fence); // sync_file fd
-
-          #ifdef __cplusplus
-          }
-          #endif
-
-          #endif // MALI_KBASE_ADAPTER_H
-          HEADEREOF
-
-          cat > "${BUILD_DIR}/src/kbase/kbase_adapter.c" << 'CEOF'
-          #include "kbase_adapter.h"
-          #include <stdlib.h>
-          #include <string.h>
-          #include <unistd.h>
-          #include <fcntl.h>
-          #include <sys/ioctl.h>
-          #include <errno.h>
-          #include <android/log.h>
-
-          #define LOG_TAG "MaliKBase"
-          #define LOGI(...) __android_log_print(ANDROID_LOG_INFO, LOG_TAG, __VA_ARGS__)
-          #define LOGE(...) __android_log_print(ANDROID_LOG_ERROR, LOG_TAG, __VA_ARGS__)
-
-          // kbase ioctl numbers (from kernel headers — precisam match com device)
-          #define KBASE_IOCTL_BASE 'k'
-          #define KBASE_IOCTL_VERSION_CHECK _IOWR(KBASE_IOCTL_BASE, 0, struct kbase_ioctl_version_check)
-          #define KBASE_IOCTL_GET_GPUPROPS _IOWR(KBASE_IOCTL_BASE, 1, struct kbase_ioctl_get_gpuprops)
-          #define KBASE_IOCTL_KCTX_CREATE _IOWR(KBASE_IOCTL_BASE, 2, struct kbase_ioctl_kctx_create)
-          #define KBASE_IOCTL_KCTX_DESTROY _IOW(KBASE_IOCTL_BASE, 3, struct kbase_ioctl_kctx_destroy)
-          #define KBASE_IOCTL_MEM_ALLOC _IOWR(KBASE_IOCTL_BASE, 4, struct kbase_ioctl_mem_alloc)
-          #define KBASE_IOCTL_MEM_FREE _IOW(KBASE_IOCTL_BASE, 5, struct kbase_ioctl_mem_free)
-          #define KBASE_IOCTL_MEM_QUERY _IOWR(KBASE_IOCTL_BASE, 6, struct kbase_ioctl_mem_query)
-          #define KBASE_IOCTL_JOB_SUBMIT _IOWR(KBASE_IOCTL_BASE, 7, struct kbase_ioctl_job_submit)
-          #define KBASE_IOCTL_FENCE_CREATE _IOWR(KBASE_IOCTL_BASE, 8, struct kbase_ioctl_fence_create)
-          #define KBASE_IOCTL_FENCE_WAIT _IOWR(KBASE_IOCTL_BASE, 9, struct kbase_ioctl_fence_wait)
-          #define KBASE_IOCTL_GET_GPUPROPS_EX _IOWR(KBASE_IOCTL_BASE, 10, struct kbase_ioctl_get_gpuprops_ex)
-
-          struct kbase_ioctl_version_check {
-              uint32_t major;
-              uint32_t minor;
-          };
-
-          struct kbase_ioctl_get_gpuprops {
-              uint32_t size;
-              uint8_t buffer[4096];
-          };
-
-          struct kbase_ioctl_kctx_create {
-              uint32_t flags;
-              uint64_t kctx;
-          };
-
-          struct kbase_ioctl_kctx_destroy {
-              uint64_t kctx;
-          };
-
-          struct kbase_ioctl_mem_alloc {
-              uint64_t kctx;
-              uint64_t va_pages;
-              uint64_t commit_pages;
-              uint32_t flags;
-              uint64_t gpu_va;
-          };
-
-          struct kbase_ioctl_mem_free {
-              uint64_t kctx;
-              uint64_t gpu_va;
-          };
-
-          struct kbase_ioctl_job_submit {
-              uint64_t kctx;
-              uint32_t nr_atoms;
-              uint64_t atoms; // pointer to array
-              uint64_t uargs;
-          };
-
-          struct kbase_ioctl_fence_create {
-              uint64_t kctx;
-              uint32_t type;
-              int fd;
-          };
-
-          struct kbase_ioctl_fence_wait {
-              int fd;
-              int64_t timeout_ns;
-          };
-
-          struct kbase_device {
-              int fd;
-              uint64_t kctx;
-              uint32_t gpu_id;
-              uint32_t gpu_revision;
-          };
-
-          struct kbase_queue {
-              struct kbase_device* dev;
-              uint32_t family_index;
-              uint32_t queue_index;
-          };
-
-          struct kbase_bo {
-              struct kbase_device* dev;
-              uint64_t gpu_va;
-              uint64_t size;
-              void* cpu_addr;
-          };
-
-          struct kbase_fence {
-              struct kbase_device* dev;
-              int fd;
-          };
-
-          static int kbase_open_device(struct kbase_device* dev) {
-              dev->fd = open("/dev/mali0", O_RDWR | O_CLOEXEC);
-              if (dev->fd < 0) {
-                  LOGE("Failed to open /dev/mali0: %s", strerror(errno));
-                  return -errno;
-              }
-              return 0;
-          }
-
-          struct kbase_device* kbase_device_open(void) {
-              struct kbase_device* dev = calloc(1, sizeof(*dev));
-              if (!dev) return NULL;
-
-              if (kbase_open_device(dev) < 0) {
-                  free(dev);
-                  return NULL;
-              }
-
-              // Version check
-              struct kbase_ioctl_version_check ver = {0};
-              if (ioctl(dev->fd, KBASE_IOCTL_VERSION_CHECK, &ver) < 0) {
-                  LOGE("KBASE version check failed");
-                  close(dev->fd);
-                  free(dev);
-                  return NULL;
-              }
-              LOGI("KBase version: %u.%u", ver.major, ver.minor);
-
-              // Create kctx
-              struct kbase_ioctl_kctx_create kctx = {0};
-              if (ioctl(dev->fd, KBASE_IOCTL_KCTX_CREATE, &kctx) < 0) {
-                  LOGE("KCTX create failed");
-                  close(dev->fd);
-                  free(dev);
-                  return NULL;
-              }
-              dev->kctx = kctx.kctx;
-
-              // Get GPU props
-              struct kbase_ioctl_get_gpuprops_ex props_ex = {.size = sizeof(props_ex.buffer)};
-              if (ioctl(dev->fd, KBASE_IOCTL_GET_GPUPROPS_EX, &props_ex) == 0) {
-                  // Parse GPU ID from props buffer (formato específico do kernel)
-                  dev->gpu_id = 0x750; // Mali-G76 placeholder
-                  dev->gpu_revision = 0;
-              }
-
-              LOGI("KBase device opened: gpu_id=0x%x, rev=%u", dev->gpu_id, dev->gpu_revision);
-              return dev;
-          }
-
-          void kbase_device_close(struct kbase_device* dev) {
-              if (!dev) return;
-              if (dev->kctx) {
-                  struct kbase_ioctl_kctx_destroy kctx = {.kctx = dev->kctx};
-                  ioctl(dev->fd, KBASE_IOCTL_KCTX_DESTROY, &kctx);
-              }
-              if (dev->fd >= 0) close(dev->fd);
-              free(dev);
-          }
-
-          VkResult kbase_device_get_properties(struct kbase_device* dev, VkPhysicalDeviceProperties* props) {
-              if (!dev || !props) return VK_ERROR_INITIALIZATION_FAILED;
-              memset(props, 0, sizeof(*props));
-              props->apiVersion = VK_API_VERSION_1_2;
-              props->driverVersion = VK_MAKE_VERSION(1, 0, 0);
-              props->vendorID = 0x13B5; // ARM
-              props->deviceID = dev->gpu_id;
-              props->deviceType = VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU;
-              snprintf(props->deviceName, VK_MAX_PHYSICAL_DEVICE_NAME_SIZE, "Mali-G76 MC4 (KBase)");
-              return VK_SUCCESS;
-          }
-
-          VkResult kbase_device_get_features(struct kbase_device* dev, VkPhysicalDeviceFeatures* feats) {
-              if (!dev || !feats) return VK_ERROR_INITIALIZATION_FAILED;
-              memset(feats, 0, sizeof(*feats));
-              // Features básicas Bifrost
-              feats->robustBufferAccess = VK_TRUE;
-              feats->fullDrawIndexUint32 = VK_TRUE;
-              feats->imageCubeArray = VK_TRUE;
-              feats->independentBlend = VK_TRUE;
-              feats->geometryShader = VK_TRUE;
-              feats->tessellationShader = VK_TRUE;
-              feats->sampleRateShading = VK_TRUE;
-              feats->dualSrcBlend = VK_TRUE;
-              feats->logicOp = VK_TRUE;
-              feats->multiDrawIndirect = VK_TRUE;
-              feats->drawIndirectFirstInstance = VK_TRUE;
-              feats->depthClamp = VK_TRUE;
-              feats->depthBiasClamp = VK_TRUE;
-              feats->fillModeNonSolid = VK_TRUE;
-              feats->depthBounds = VK_TRUE;
-              feats->wideLines = VK_TRUE;
-              feats->largePoints = VK_TRUE;
-              feats->alphaToOne = VK_TRUE;
-              feats->multiViewport = VK_TRUE;
-              feats->samplerAnisotropy = VK_TRUE;
-              feats->textureCompressionETC2 = VK_TRUE;
-              feats->textureCompressionASTC_LDR = VK_TRUE;
-              feats->textureCompressionBC = VK_FALSE;
-              feats->occlusionQueryPrecise = VK_TRUE;
-              feats->pipelineStatisticsQuery = VK_TRUE;
-              feats->vertexPipelineStoresAndAtomics = VK_TRUE;
-              feats->fragmentStoresAndAtomics = VK_TRUE;
-              feats->shaderTessellationAndGeometryPointSize = VK_TRUE;
-              feats->shaderImageGatherExtended = VK_TRUE;
-              feats->shaderStorageImageExtendedFormats = VK_TRUE;
-              feats->shaderStorageImageReadWithoutFormat = VK_TRUE;
-              feats->shaderStorageImageWriteWithoutFormat = VK_TRUE;
-              feats->shaderUniformBufferArrayDynamicIndexing = VK_TRUE;
-              feats->shaderSampledImageArrayDynamicIndexing = VK_TRUE;
-              feats->shaderStorageBufferArrayDynamicIndexing = VK_TRUE;
-              feats->shaderStorageImageArrayDynamicIndexing = VK_TRUE;
-              feats->shaderClipDistance = VK_TRUE;
-              feats->shaderCullDistance = VK_TRUE;
-              feats->shaderFloat64 = VK_FALSE;
-              feats->shaderInt64 = VK_TRUE;
-              feats->shaderInt16 = VK_TRUE;
-              feats->shaderResourceResidency = VK_FALSE;
-              feats->shaderResourceMinLod = VK_TRUE;
-              feats->sparseBinding = VK_FALSE;
-              feats->sparseResidencyBuffer = VK_FALSE;
-              feats->sparseResidencyImage2D = VK_FALSE;
-              feats->sparseResidencyImage3D = VK_FALSE;
-              feats->sparseResidency2Samples = VK_FALSE;
-              feats->sparseResidency4Samples = VK_FALSE;
-              feats->sparseResidency8Samples = VK_FALSE;
-              feats->sparseResidency16Samples = VK_FALSE;
-              feats->sparseResidencyAliased = VK_FALSE;
-              feats->variableMultisampleRate = VK_TRUE;
-              feats->inheritedQueries = VK_TRUE;
-              return VK_SUCCESS;
-          }
-
-          VkResult kbase_device_get_memory_properties(struct kbase_device* dev, VkPhysicalDeviceMemoryProperties* mem) {
-              if (!dev || !mem) return VK_ERROR_INITIALIZATION_FAILED;
-              memset(mem, 0, sizeof(*mem));
-
-              // Memory types para Mali-G76 (simplificado)
-              mem->memoryTypeCount = 3;
-              // Type 0: DEVICE_LOCAL (VRAM)
-              mem->memoryTypes[0].propertyFlags = VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT;
-              mem->memoryTypes[0].heapIndex = 0;
-              // Type 1: HOST_VISIBLE | HOST_COHERENT (sysram uncached)
-              mem->memoryTypes[1].propertyFlags = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
-              mem->memoryTypes[1].heapIndex = 1;
-              // Type 2: HOST_VISIBLE | HOST_COHERENT | DEVICE_LOCAL (sysram cached)
-              mem->memoryTypes[2].propertyFlags = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT | VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT;
-              mem->memoryTypes[2].heapIndex = 1;
-
-              mem->memoryHeapCount = 2;
-              // Heap 0: VRAM (aprox 256MB dedicado)
-              mem->memoryHeaps[0].size = 256 * 1024 * 1024;
-              mem->memoryHeaps[0].flags = VK_MEMORY_HEAP_DEVICE_LOCAL_BIT;
-              // Heap 1: System RAM (shared)
-              mem->memoryHeaps[1].size = 4ULL * 1024 * 1024 * 1024; // 4GB
-              mem->memoryHeaps[1].flags = 0;
-
-              return VK_SUCCESS;
-          }
-
-          struct kbase_queue* kbase_queue_create(struct kbase_device* dev, uint32_t family_index, uint32_t queue_index) {
-              struct kbase_queue* queue = calloc(1, sizeof(*queue));
-              if (!queue) return NULL;
-              queue->dev = dev;
-              queue->family_index = family_index;
-              queue->queue_index = queue_index;
-              return queue;
-          }
-
-          void kbase_queue_destroy(struct kbase_queue* queue) {
-              if (queue) free(queue);
-          }
-
-          VkResult kbase_queue_submit(struct kbase_queue* queue, uint32_t submit_count, const VkSubmitInfo* submits, struct kbase_fence* fence) {
-              // Stub: submite jobs via KBASE_IOCTL_JOB_SUBMIT
-              // Requer tradução VkSubmitInfo -> kbase job atoms
-              (void)queue; (void)submit_count; (void)submits; (void)fence;
-              return VK_SUCCESS;
-          }
-
-          VkResult kbase_queue_wait_idle(struct kbase_queue* queue) {
-              (void)queue;
-              return VK_SUCCESS;
-          }
-
-          struct kbase_bo* kbase_bo_alloc(struct kbase_device* dev, uint64_t size, uint32_t flags, uint64_t* gpu_addr) {
-              struct kbase_bo* bo = calloc(1, sizeof(*bo));
-              if (!bo) return NULL;
-              bo->dev = dev;
-              bo->size = size;
-
-              struct kbase_ioctl_mem_alloc alloc = {
-                  .kctx = dev->kctx,
-                  .va_pages = (size + 4095) / 4096,
-                  .commit_pages = (size + 4095) / 4096,
-                  .flags = flags,
-              };
-              if (ioctl(dev->fd, KBASE_IOCTL_MEM_ALLOC, &alloc) < 0) {
-                  free(bo);
-                  return NULL;
-              }
-              bo->gpu_va = alloc.gpu_va;
-              if (gpu_addr) *gpu_addr = alloc.gpu_va;
-              return bo;
-          }
-
-          void kbase_bo_free(struct kbase_bo* bo) {
-              if (!bo) return;
-              struct kbase_ioctl_mem_free free_ioctl = {
-                  .kctx = bo->dev->kctx,
-                  .gpu_va = bo->gpu_va,
-              };
-              ioctl(bo->dev->fd, KBASE_IOCTL_MEM_FREE, &free_ioctl);
-              if (bo->cpu_addr) munmap(bo->cpu_addr, bo->size);
-              free(bo);
-          }
-
-          void* kbase_bo_map(struct kbase_bo* bo) {
-              if (bo->cpu_addr) return bo->cpu_addr;
-              // mmap via /dev/mali0 — offset = gpu_va
-              bo->cpu_addr = mmap(NULL, bo->size, PROT_READ | PROT_WRITE, MAP_SHARED, bo->dev->fd, (off_t)bo->gpu_va);
-              if (bo->cpu_addr == MAP_FAILED) {
-                  bo->cpu_addr = NULL;
-                  return NULL;
-              }
-              return bo->cpu_addr;
-          }
-
-          void kbase_bo_unmap(struct kbase_bo* bo) {
-              if (bo->cpu_addr) {
-                  munmap(bo->cpu_addr, bo->size);
-                  bo->cpu_addr = NULL;
-              }
-          }
-
-          struct kbase_fence* kbase_fence_create(struct kbase_device* dev) {
-              struct kbase_fence* fence = calloc(1, sizeof(*fence));
-              if (!fence) return NULL;
-              fence->dev = dev;
-              fence->fd = -1;
-
-              struct kbase_ioctl_fence_create fc = {
-                  .kctx = dev->kctx,
-                  .type = 0, // sync_file
-              };
-              if (ioctl(dev->fd, KBASE_IOCTL_FENCE_CREATE, &fc) < 0) {
-                  free(fence);
-                  return NULL;
-              }
-              fence->fd = fc.fd;
-              return fence;
-          }
-
-          void kbase_fence_destroy(struct kbase_fence* fence) {
-              if (!fence) return;
-              if (fence->fd >= 0) close(fence->fd);
-              free(fence);
-          }
-
-          VkResult kbase_fence_wait(struct kbase_fence* fence, uint64_t timeout_ns) {
-              if (!fence || fence->fd < 0) return VK_ERROR_DEVICE_LOST;
-              struct kbase_ioctl_fence_wait fw = {
-                  .fd = fence->fd,
-                  .timeout_ns = (int64_t)timeout_ns,
-              };
-              int ret = ioctl(fence->dev->fd, KBASE_IOCTL_FENCE_WAIT, &fw);
-              return (ret == 0) ? VK_SUCCESS : VK_TIMEOUT;
-          }
-
-          int kbase_fence_get_fd(struct kbase_fence* fence) {
-              return fence ? fence->fd : -1;
-          }
-          CEOF
-
-          cat > "${BUILD_DIR}/src/kbase/kbase_ioctl.c" << 'IOCTLEOF'
-          // Stub file — kbase_adapter.c já tem ioctls inline
-          // Separar se crescer
-          IOCTLEOF
-
-          cat > "${BUILD_DIR}/src/kbase/kbase_fence.c" << 'FENCEEOF'
-          // Stub file
-          FENCEEOF
-
-          cat > "${BUILD_DIR}/src/kbase/kbase_memory.c" << 'MEMEOF'
-          // Stub file
-          MEMEOF
-
-          # Build
-          cmake -B build -DCMAKE_BUILD_TYPE=Release \
-            -DMESA_DIR="${MESA_DIR}/build-android" \
-            -DAPI_LEVEL="${API_LEVEL}" \
-            -DANDROID_NDK_HOME="${ANDROID_NDK_HOME}"
-          cmake --build build -j$(nproc) --verbose
-
-      # ===== CREATE ICD JSON =====
-      - name: Create ICD JSON manifest
-        run: |
-          mkdir -p "${INSTALL_DIR}/arm64"
-          cat > "${INSTALL_DIR}/arm64/vk_icd.json" << 'EOF'
-          {
-              "file_format_version": "1.0.0",
-              "ICD": {
-                  "library_path": "libvulkan_mali_custom.so",
-                  "api_version": "1.2.194"
-              }
-          }
-          EOF
+          ls -la "${MESA_DIR}/build-android/src/panvk/libvulkan_panvk.so"
+          file "${MESA_DIR}/build-android/src/panvk/libvulkan_panvk.so"
+          # Tenta rodar vulkaninfo se disponível (pode falhar sem DRM device)
+          "${MESA_DIR}/build-android/src/panvk/libvulkan_panvk.so" --version 2>/dev/null || true
 
       # ===== COPY BUILT LIBRARY =====
       - name: Copy built library
         run: |
-          cp "${BUILD_DIR}/kbase-adapter/build/libvulkan_mali_custom.so" "${INSTALL_DIR}/arm64/"
+          mkdir -p "${INSTALL_DIR}/arm64"
+          cp "${MESA_DIR}/build-android/src/panvk/libvulkan_panvk.so" "${INSTALL_DIR}/arm64/libvulkan_panvk_drm.so"
           ls -la "${INSTALL_DIR}/arm64/"
 
       # ===== GENERATE SHA256 =====
       - name: Generate SHA256 checksums
         run: |
           cd "${INSTALL_DIR}/arm64"
-          sha256sum libvulkan_mali_custom.so > SHA256SUMS
-          sha256sum vk_icd.json >> SHA256SUMS
+          sha256sum libvulkan_panvk_drm.so > SHA256SUMS
           cat SHA256SUMS
 
       # ===== UPLOAD ARTIFACTS =====
       - name: Upload build artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: libvulkan_mali_custom-arm64
+          name: libvulkan_panvk_drm-arm64
           path: |
-            ${{ env.INSTALL_DIR }}/arm64/libvulkan_mali_custom.so
-            ${{ env.INSTALL_DIR }}/arm64/vk_icd.json
+            ${{ env.INSTALL_DIR }}/arm64/libvulkan_panvk_drm.so
             ${{ env.INSTALL_DIR }}/arm64/SHA256SUMS
           retention-days: 3
 
@@ -696,15 +194,16 @@ jobs:
           echo "" >> $GITHUB_STEP_SUMMARY
           echo "| Item | Value |" >> $GITHUB_STEP_SUMMARY
           echo "|------|-------|" >> $GITHUB_STEP_SUMMARY
-          echo "| Mesa Tag | ${{ env.MESA_TAG }} |" >> $GITHUB_STEP_SUMMARY
+          echo "| Mesa Tag | ${{ env.MESA_TAG }} (default: mesa-24.2.8) |" >> $GITHUB_STEP_SUMMARY
           echo "| NDK Version | ${{ env.NDK_VERSION }} |" >> $GITHUB_STEP_SUMMARY
           echo "| API Level | ${{ env.API_LEVEL }} |" >> $GITHUB_STEP_SUMMARY
           echo "| Architecture | arm64-v8a |" >> $GITHUB_STEP_SUMMARY
-          echo "| Output | libvulkan_mali_custom.so |" >> $GITHUB_STEP_SUMMARY
+          echo "| Backend | DRM/Panfrost (upstream) |" >> $GITHUB_STEP_SUMMARY
+          echo "| Output | libvulkan_panvk_drm.so |" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "### ⚠️ IMPORTANTE" >> $GITHUB_STEP_SUMMARY
+          echo "Este artefato usa **backend DRM upstream** e **NÃO roda no Android kbase**." >> $GITHUB_STEP_SUMMARY
+          echo "Requer adaptador kbase separado (ver DEC-003, skill mali-kbase)." >> $GITHUB_STEP_SUMMARY
           echo "" >> $GITHUB_STEP_SUMMARY
           echo "### Download" >> $GITHUB_STEP_SUMMARY
-          echo "Use \`gh run download --name libvulkan_mali_custom-arm64\`" >> $GITHUB_STEP_SUMMARY
-          echo "" >> $GITHUB_STEP_SUMMARY
-          echo "### Next Steps" >> $GITHUB_STEP_SUMMARY
-          echo "1. \`bash scripts/adb_test_icd.sh build-output/arm64/libvulkan_mali_custom.so build-output/arm64/vk_icd.json\`" >> $GITHUB_STEP_SUMMARY
-          echo "2. Verificar enumeração GPU (TEST_MATRIX.md E04)" >> $GITHUB_STEP_SUMMARY
+          echo "Use \`gh run download --name libvulkan_panvk_drm-arm64\`" >> $GITHUB_STEP_SUMMARY

@@ -153,8 +153,8 @@ jobs:
         working-directory: ${{ env.MESA_DIR }}
         run: |
           cd build-android
-          # Mesa 24.2.x: PanVK is built as libvulkan_panfrost.so via vulkan_panfrost target
-          ninja -j$(nproc) vulkan_panfrost 2>&1 | tail -50
+          # Mesa 24.2.x: PanVK is built as libvulkan_panfrost.so target in src/panfrost/vulkan/
+          ninja -j$(nproc) src/panfrost/vulkan/libvulkan_panfrost.so 2>&1 | tail -50
 
       # ===== VERIFY BUILD OUTPUT =====
       - name: Verify PanVK library

@@ -146,9 +146,7 @@ jobs:
             -Dshared-llvm=disabled \
             -Dvalgrind=disabled \
             -Dbuildtype=release \
-            -Db_ndebug=true \
-            -Dpanvk-pipeline-cache=default \
-            -Dpanvk-trace=disabled
+            -Db_ndebug=true
 
       # ===== BUILD MESA PanVK =====
       - name: Build Mesa PanVK

@@ -1,0 +1,11 @@
+MaliDriver — pacote inicial para Claude Code Desktop
+
+1. Extraia o ZIP em uma pasta nova, por exemplo Downloads\MaliDriver.
+2. No Claude Code Desktop, selecione Meu computador e abra essa pasta (a que contém CLAUDE.md).
+3. Crie uma sessão nova e escolha Aceitar edições automaticamente.
+4. Cole o conteúdo de INICIAR.txt no campo de mensagem. Se o comando /mali-start não aparecer, envie o texto sem a primeira linha e peça para ler .claude/skills/mali-start/SKILL.md.
+5. Autorize somente ações necessárias ao projeto. Se Git não estiver instalado, instale-o antes de tentar usar o GitHub.
+
+Este pacote contém instruções e workflows em linguagem natural, não um driver compilado, não um plugin executável e não uma assinatura Cloud. Não instala nada sozinho. Não contém chaves. As skills são locais à pasta e não modificam outros projetos. Os arquivos devem ser revisados antes de executar comandos externos. GitHub Actions pode cobrar além da franquia; configure um controle de gasto que bloqueie excedentes antes de disparar builds.
+
+Referências: https://code.claude.com/docs/en/skills ; https://code.claude.com/docs/en/how-claude-code-works ; https://docs.github.com/en/billing/concepts/product-billing/github-actions ; https://docs.mesa3d.org/drivers/panfrost.html ; https://source.android.com/docs/core/graphics/implement-vulkan ; https://github.com/KhronosGroup/Vulkan-CTS

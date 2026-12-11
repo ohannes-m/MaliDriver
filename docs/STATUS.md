@@ -26,9 +26,12 @@
 |------|--------|-------------------|
 | Versão do kernel no dispositivo | ⬜ Pendente | Requer ADB: `uname -r`, `cat /proc/version` |
 | GPU identificada via sysfs | ⬜ Pendente | `/sys/class/misc/mali0/device/of_node/compatible` |
-| ABI kbase detectada | ⬜ Pendente | Requer análise de `/dev/mali0`, `ioctl` disponíveis |
-| Compatibilidade Panfrost vs kbase | ⬜ Pendente | Documentar incompatibilidades DRM vs proprietário |
+| ABI kbase detectada | 🟡 Em andamento | IOCTLs JM confirmados via pesquisa (DEC-009) |
+| Compatibilidade Panfrost vs kbase | ✅ Concluído | PanVK upstream DRM ≠ Android kbase; adaptação necessária |
 | Interfaces acessíveis em app sem root | ⬜ Pendente | Testar open/ioctl em `/dev/mali0` |
+| IOCTLs kbase JM documentados | ✅ Concluído | 15 IOCTLs verificados em 3 implementações (DEC-009) |
+| Estrutura átomo JM (48/56/64/72 bytes) | ✅ Concluído | Stride variants documentados; 48 bytes baseline |
+| Problemas Bifrost v7 identificados | ✅ Concluído | Variant non-zero, JIT_INIT ENOMEM, driver gate, atom stride |
 
 ---
 
@@ -36,7 +39,7 @@
 
 | Item | Status | Evidência / Notas |
 |------|--------|-------------------|
-| Revisão Mesa/PanVK escolhida | ⬜ Pendente | Candidatas: Mesa 24.x main, tag `mesa-24.2`, ou `panvk-r10` |
+| Revisão Mesa/PanVK escolhida | ✅ Concluído | Mesa 24.2.8 (tag `mesa-24.2.8`) selecionada como base estável (DEC-002) |
 | Licença verificada (MIT) | ⬜ Pendente | Mesa = MIT, compatível |
 | Backend DRM vs kbase | ⬜ Pendente | PanVK upstream usa DRM; Android usa kbase — adaptar |
 | Submissão de jobs kbase | ⬜ Pendente | Implementar `kbase_ioctl_job_submit` wrapper |

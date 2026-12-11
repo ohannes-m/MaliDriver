@@ -153,6 +153,27 @@
 | V12_08 | Uniform buffer standard layout | Core 1.2 | ⚪ TODO | NIR | std140/std430 | UBO match | NIR layout |
 
 ---
+## 15. Dependências kbase (Adaptação JM PanVK)
+
+| ID | Requisito | Status | Implementação | Teste | Evidência | Dep. HW/Kernel |
+|----|-----------|--------|---------------|-------|-----------|----------------|
+| KB01 | `kbase_ioctl_version_check_jm` handshake | ⚪ TODO | kbase adapter init | Retorna versão kbase | Log version | /dev/mali0 open |
+| KB02 | `kbase_ioctl_set_flags` context create | ⚪ TODO | kbase ctx flags | Context created | Flags log | kbase ctx ABI |
+| KB03 | `kbase_ioctl_job_submit` átomos JM | ⚪ TODO | kbase submit wrapper | Submit succeeds | Atom count | JM atom layout |
+| KB04 | `kbase_ioctl_get_gpuprops` query GPU | ⚪ TODO | kbase gpu props | GPU ID 0x72110000 | Props log | sysfs /dev/mali0 |
+| KB05 | `kbase_ioctl_mem_alloc` device memory | ⚪ TODO | kbase alloc | Alloc succeeds | VA/base/size | mem_pool sysfs |
+| KB06 | `kbase_ioctl_mem_free` release memory | ⚪ TODO | kbase free | Free succeeds | — | kbase refcount |
+| KB07 | `kbase_ioctl_mem_sync` cache maint | ⚪ TODO | kbase sync | CPU↔GPU coherent | Readback match | CACHED_CPU flag |
+| KB07 | `kbase_ioctl_mem_commit` grow-on-gpf | ⚪ TODO | GROW_ON_GPF | Heap grows on fault | Page fault log | Bifrost tiler heap |
+| KB08 | `kbase_ioctl_mem_jit_init` skip Bifrost | ⚪ TODO | No-op JIT init | Não chamar | — | ENOMEM conhecido |
+| KB09 | `kbase_ioctl_mem_import` AHB import | ⚪ TODO | AHB → kbase BO | Import succeeds | VA bound | gralloc AHB |
+| KB10 | `kbase_ioctl_get_cpu_gpu_timeinfo` | ⚪ TODO | Time correlation | Timestamp valid | Monotonic check | kbase timeinfo |
+| KB11 | Evento JM DONE (poll/fence) | ⚪ TODO | kbase fence wait | Fence signals | Timeout/success | sync_file/kbase |
+| KB12 | Variant GPU 0x2 → zero workaround | ⚪ TODO | GPU ID masking | deviceName=Mali-G76 | Props struct | G76 variant 2 |
+| KB13 | Atom stride runtime probe (48/56/64/72) | ⚪ TODO | Stride detection | Submit works | Stride log | MediaTek frame_nr |
+| KB14 | PAN_I_WANT_A_BROKEN_VULKAN_DRIVER | ⚪ TODO | Driver gate bypass | Warn + continue | Log warning | arch=7 Bifrost |
+
+---
 
 ## 12. Extensões Importantes para Android/Gaming
 
@@ -216,6 +237,7 @@
 | Extensões | 8 | 0 | 0 | 0 | 0 | 7 | 1 |
 | CTS/dEQP | 9 | 0 | 0 | 0 | 0 | 9 | 0 |
 | Stress/Regress | 6 | 0 | 0 | 0 | 0 | 6 | 0 |
-| **TOTAL** | **91** | **0** | **0** | **0** | **0** | **89** | **2** |
+| kbase Deps | 14 | 0 | 0 | 0 | 0 | 14 | 0 |
+| **TOTAL** | **105** | **0** | **0** | **0** | **0** | **103** | **2** |
 
 > **Nota:** "Funcional" = 🟢 PASS em todos itens Core 1.0 + 1.1 + 1.2 mínimo + WSI Android + readback verificado. Não confundir com `apiVersion` reportado.

@@ -74,7 +74,7 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq \
-            cmake ninja-build python3 python3-pip python3-venv \
+            cmake ninja-build python3 python3-pip python3-venv python3-mako \
             meson \
             pkg-config libwayland-dev libx11-xcb-dev libxrandr-dev \
             libdrm-dev libvulkan-dev \

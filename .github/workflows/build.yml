@@ -153,21 +153,22 @@ jobs:
         working-directory: ${{ env.MESA_DIR }}
         run: |
           cd build-android
-          ninja -j$(nproc) vulkan-drivers/panvk/libvulkan_panvk.so 2>&1 | tail -50
+          # Mesa 24.2.x: PanVK is built as libvulkan_panfrost.so via vulkan_panfrost target
+          ninja -j$(nproc) src/vulkan/drivers/panvk/libvulkan_panfrost.so 2>&1 | tail -50
 
       # ===== VERIFY BUILD OUTPUT =====
       - name: Verify PanVK library
         run: |
-          ls -la "${MESA_DIR}/build-android/src/panvk/libvulkan_panvk.so"
-          file "${MESA_DIR}/build-android/src/panvk/libvulkan_panvk.so"
+          ls -la "${MESA_DIR}/build-android/src/vulkan/drivers/panvk/libvulkan_panfrost.so"
+          file "${MESA_DIR}/build-android/src/vulkan/drivers/panvk/libvulkan_panfrost.so"
           # Tenta rodar vulkaninfo se disponível (pode falhar sem DRM device)
-          "${MESA_DIR}/build-android/src/panvk/libvulkan_panvk.so" --version 2>/dev/null || true
+          "${MESA_DIR}/build-android/src/vulkan/drivers/panvk/libvulkan_panfrost.so" --version 2>/dev/null || true
 
       # ===== COPY BUILT LIBRARY =====
       - name: Copy built library
         run: |
           mkdir -p "${INSTALL_DIR}/arm64"
-          cp "${MESA_DIR}/build-android/src/panvk/libvulkan_panvk.so" "${INSTALL_DIR}/arm64/libvulkan_panvk_drm.so"
+          cp "${MESA_DIR}/build-android/src/vulkan/drivers/panvk/libvulkan_panfrost.so" "${INSTALL_DIR}/arm64/libvulkan_panvk_drm.so"
           ls -la "${INSTALL_DIR}/arm64/"
 
       # ===== GENERATE SHA256 =====

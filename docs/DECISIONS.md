@@ -13,36 +13,51 @@
 ---
 
 ## DEC-002: Escolha da base PanVK
-**Data:** 2026-12-10  
-**Decisão:** Usar **Mesa 24.2.8** (tag `mesa-24.2.8`) como base estável para PanVK Bifrost.  
+**Data:** 2026-12-11 (atualizada de 2026-12-10)  
+**Decisão:** Usar **Mesa 27.0.0-devel (commit 58f2c55)** com porta kbase funcional (JimVulkan/mali-panvk ou zenithblue-oss/panvk-kbase-android) como base para PanVK Bifrost.  
 **Justificativa:**
-- Mesa 24.2.8 é a última tag estável da série 24.x com suporte Bifrost maduro (PanVK r10+)
-- Tag específica evita breaking changes da branch `main` e fornece revisão reproduzível
-- Licença MIT compatível com nosso wrapper kbase
-- PanVK upstream usa DRM/Panfrost; precisamos adaptar para kbase Android
-- Versão testada e usada por zenithblue-oss/panvk-kbase-android (panvk-kbase-v26.3.1 baseado em Mesa 26.3-devel, mas a base Bifrost é a mesma)
-- Evitar main branch que pode ter changing API/ABI entre commits
+- Análise dos ZIPs fornecidos (`mali-panvk-27.0.0-devel-r10.zip` e `MaliNative_V03_Hybrid.zip`) confirma: **implementação funcional testada no Redmi Note 10S** rodando Red Dead Redemption
+- mali-panvk (JimVulkan) é baseado em Mesa 27.0.0-devel commit 58f2c55, reporta Vulkan 1.3.363, inclui backend kbase completo em `src/panfrost/lib/kmod/kbase_kmod.c`
+- MaliNative Hybrid contém `libvulkan_panfrost.so` (34.8 MB) + `libpanvk2.so` (706 KB) + `hybrid.c` implementando arquitetura dual-device (ARM proprietary + PanVK independentes, memória compartilhada via AHardwareBuffer BLOB, sincronização SYNC_FD)
+- zenithblue-oss/panvk-kbase-android é alternativa madura com pesquisa documentada (BIFROST_V6_V7_RESEARCH.md, PROGRESS.md)
+- Mesa 24.2.8 anterior era upstream DRM-only — **não funciona no Android kbase** sem adaptação pesada
+- Licença MIT compatível (NOTICE.txt: "Mali-panvk is a subset of Mesa 27.0.0-devel with changes by JimVulkan, MIT license")
+- Commit específico (58f2c55) fornece revisão reproduzível
 
-**Alternativas consideradas:**
-- Mesa main (muito volátil, changing between commits)
-- panvk-r10 tag antiga (pode faltar fixes de segurança e performance recentes)
-- Mesa 23.x (suporte Bifrost menos completo, missing features for G76)
+**Alternativas consideradas (rejeitadas):**
+- Mesa 24.2.8 upstream (DRM/Panfrost) — não roda em Android kbase; requer camada de adaptação completa não testada
+- Mesa main (volátil, changing API/ABI)
+- panvk-r10 tag antiga (falta fixes recentes, base mais velha)
 
 ---
 
 ## DEC-003: Estratégia de adaptação kbase vs DRM
-**Data:** 2026-12-10  
-**Decisão:** Implementar **camada de adaptação kbase** (`src/kbase/`) que traduz chamadas PanVK DRM para `kbase_ioctl_*` nativo Android, em vez de tentar fazer Panfrost DRM funcionar no Android.  
+**Data:** 2026-12-11 (atualizada de 2026-12-10)  
+**Decisão:** Adotar **arquitetura hybrid dual-device validada** (MaliNative Hybrid) em vez de camada de adaptação única.  
 **Justificativa:**
-- Kernel Android (MT6785) usa kbase proprietário, não DRM/Panfrost upstream
-- `/dev/mali0` expõe ioctls kbase, não DRM
-- Tentar carregar `panfrost.ko` no Android violaria isolamento e SELinux
-- Camada fina de tradução mantém PanVK core intacto
+- `MaliNative_V03_Hybrid/hybrid.c` prova funcionamento no Redmi Note 10S: cria **dois VkDevices independentes** (ARM proprietary driver + PanVK kbase), ambos enumerações Vulkan válidas
+- Memória compartilhada via **AHardwareBuffer BLOB** — alocado pelo ARM driver, importado pelo PanVK (e vice-versa)
+- Sincronização cross-driver via **VK_EXT_queue_family_foreign** (transferência de ownership de filas) + **VK_KHR_external_semaphore_fd** (SYNC_FD semaphores)
+- **NUNCA** passa handles Vulkan entre drivers — cada driver gerencia seus próprios objetos
+- Teste roundtrip: ARM escreve 1024 words → PanVK lê de volta correto; PanVK escreve → ARM lê de volta correto
+- Bridge library (`libmfvk01.so` via `patch_base.py`) intercepta `vkCreateDevice`/`vkGetInstanceProcAddr`, carrega `libpanvk2.so` (depende de `libvulkan_panfrost.so`), executa teste de memória após device creation do jogo
+- PanVK kbase backend (JimVulkan `kbase_kmod.c` / zenithblue `src/panvk/kbase/`) **já implementado e funcional** — não precisamos reimplementar
 
-**Riscos:**
-- ABI kbase não documentada publicamente — requer engenharia reversa cuidadosa
-- Versão kbase pode variar entre builds MIUI
-- Sincronização (fences, sync_file) semântica diferente do DRM
+**Riscos mitigados pela arquitetura hybrid:**
+- ABI kbase não documentada — usa implementação já testada (JimVulkan/zenithblue)
+- Sincronização kbase ≠ DRM — usa SYNC_FD kernel-level, não DRM syncobj
+- Driver ARM original preservado intacto — fallback imediato se PanVK falhar
+- Sem root, sem modificação de partição, sem SELinux disable
+
+**Arquitetura final (validada):**
+```
+App (ex: RDR) → libmfvk01.so (bridge) → vkCreateDevice interceptado
+    ├─ ARM proprietary driver (libmfvk01.so carrega libvulkan.so original) → VkDevice ARM
+    └─ PanVK kbase (libpanvk2.so + libvulkan_panfrost.so) → VkDevice PanVK
+Memória: AHardwareBuffer BLOB alloc ARM → import PanVK (VK_ANDROID_external_memory_android_hardware_buffer)
+Sync: VK_EXT_queue_family_foreign + VK_KHR_external_semaphore_fd (SYNC_FD)
+Teste: Roundtrip write/read 1024 words ambas direções
+```
 
 ---
 

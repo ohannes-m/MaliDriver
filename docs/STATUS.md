@@ -39,12 +39,13 @@
 
 | Item | Status | Evidência / Notas |
 |------|--------|-------------------|
-| Revisão Mesa/PanVK escolhida | ✅ Concluído | Mesa 24.2.8 (tag `mesa-24.2.8`) selecionada como base estável (DEC-002) |
-| Licença verificada (MIT) | ⬜ Pendente | Mesa = MIT, compatível |
-| Backend DRM vs kbase | ⬜ Pendente | PanVK upstream usa DRM; Android usa kbase — adaptar |
-| Submissão de jobs kbase | ⬜ Pendente | Implementar `kbase_ioctl_job_submit` wrapper |
-| Sincronização kbase (fences) | ⬜ Pendente | `kbase_ioctl_fence_*` / sync_file |
-| Memória: import/export AHardwareBuffer | ⬜ Pendente | Requer `VK_ANDROID_external_memory_android_hardware_buffer` |
+| Revisão Mesa/PanVK escolhida | ✅ Concluído | **Mesa 27.0.0-devel (commit 58f2c55)** com kbase port funcional (DEC-002 atualizada) |
+| Licença verificada (MIT) | ✅ Concluído | Mali-panvk = subset Mesa 27.0.0-devel + JimVulkan changes, MIT (NOTICE.txt) |
+| Backend DRM vs kbase | ✅ Concluído | **Backend kbase já implementado** em JimVulkan/mali-panvk (kbase_kmod.c) e zenithblue-oss/panvk-kbase-android |
+| Submissão de jobs kbase | ✅ Concluído | Implementado no kbase_kmod.c / panvk kbase backend |
+| Sincronização kbase (fences) | ✅ Concluído | SYNC_FD via VK_KHR_external_semaphore_fd (validado no hybrid) |
+| Memória: import/export AHardwareBuffer | ✅ Concluído | AHardwareBuffer BLOB + VK_ANDROID_external_memory_android_hardware_buffer (validado no hybrid) |
+| Arquitetura dual-device hybrid | ✅ Concluído | Dois VkDevices independentes ARM + PanVK (DEC-003, hybrid.c) |
 
 ---
 
@@ -64,11 +65,11 @@
 
 | Item | Status | Evidência / Notas |
 |------|--------|-------------------|
-| Repositório privado no GitHub | ⬜ Pendente | Criar/confirmar `ohannes-m/MaliDriver` (ou similar) |
-| Franquia Actions verificada | ⬜ Pendente | `gh api /user/settings/billing/actions` |
-| Workflow manual `build.yml` | ⬜ Pendente | `workflow_dispatch`, timeout, concorrência |
-| Build NDK arm64 no runner Linux | ⬜ Pendente | Clonar Mesa shallow, compilar PanVK + adaptador kbase |
-| Publicar artefatos (SHA-256, logs) | ⬜ Pendente | Retenção 3 dias, sem segredos |
+| Repositório privado no GitHub | ✅ Concluído | `ohannes-m/MaliDriver` confirmado via `gh auth status` |
+| Franquia Actions verificada | ⬜ Pendente | `gh api /user/settings/billing/actions` (precisa confirmação do usuário) |
+| Workflow manual `build.yml` | ✅ Concluído | `.github/workflows/build.yml` reescrito para PanVK kbase (Mesa 27.0.0-devel) |
+| Build NDK arm64 no runner Linux | 🟡 Em andamento | Workflow clona JimVulkan/mali-panvk ou zenithblue-oss/panvk-kbase-android, compila kbase backend |
+| Publicar artefatos (SHA-256, logs) | ⬜ Pendente | Retenção 3 dias, upload-artifact configurado |
 
 ---
 

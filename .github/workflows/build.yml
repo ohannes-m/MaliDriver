@@ -152,7 +152,6 @@ jobs:
             -Degl=disabled \
             -Dllvm=disabled \
             -Dshared-llvm=disabled \
-            -Dclc=disabled \
             -Dvalgrind=disabled \
             -Dzstd=disabled \
             -Dbuildtype=release \

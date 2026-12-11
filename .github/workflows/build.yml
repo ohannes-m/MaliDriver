@@ -138,12 +138,16 @@ jobs:
           # zenithblue-oss/panvk-kbase-android tem backend kbase em src/panvk/kbase/
           # Ambos requerem -Dvulkan-drivers=panfrost -Dgallium-drivers=panfrost
           # zstd desabilitado: headers não estão no sysroot Android NDK para cross-compile
+          # platforms=egl habilita EGL sem OpenGL/GLX/X11; removido -Degl=disabled
+          # -Dplatforms=egl: constrói apenas EGL (necessário para Android/Vulkan),
+          # sem incluir X11 nem OpenGL (evita o erro GLX)
           meson setup build-android \
             --cross-file cross-android-arm64.meson \
             --prefix="${INSTALL_DIR}" \
             -Dvulkan-drivers=panfrost \
             -Dgallium-drivers=panfrost \
-            -Dplatforms= \
+            -Dplatforms=egl \
+            -Dglx=disabled \
             -Degl=disabled \
             -Dllvm=disabled \
             -Dshared-llvm=disabled \

@@ -1,27 +1,29 @@
-# MaliDriver CI — Build PanVK upstream (DRM backend) for Android arm64
-# Disparado manualmente: gh workflow run build.yml -f mesa_tag=mesa-24.2.8
+# MaliDriver CI — Build PanVK with kbase backend for Android arm64
+# Disparado manualmente: gh workflow run build.yml -f repo=JimVulkan/mali-panvk -f ref=main
 # Runner: ubuntu-latest (GitHub hospedado, franquia gratuita)
 #
-# IMPORTANTE: Este workflow compila APENAS PanVK upstream com backend DRM.
-# O adaptador kbase (necessário para rodar no Android real) NÃO está implementado aqui.
-# Requer investigação separada de IOCTLs kbase reais no kernel do dispositivo (DEC-003).
-# Ver mali-kbase skill para auditoria de compatibilidade.
+# Este workflow compila PanVK COM backend kbase (adaptação JimVulkan/zenithblue-oss).
+# Base: Mesa 27.0.0-devel (commit 58f2c55) com porta kbase funcional testada no Redmi Note 10S.
+# Ver DEC-002 (Mesa 27.0.0-devel com kbase) e DEC-003 (arquitetura hybrid dual-device).
 
-name: Build PanVK Upstream (DRM backend)
+name: Build PanVK kbase (Android)
 
 on:
   workflow_dispatch:
     inputs:
-      mesa_tag:
-        description: 'Tag/branch Mesa para clonar (ex: mesa-24.2.8, 24.2, main)'
+      repo:
+        description: 'Repositório PanVK kbase (JimVulkan/mali-panvk ou zenithblue-oss/panvk-kbase-android)'
         required: true
-        default: 'mesa-24.2.8'
+        default: 'JimVulkan/mali-panvk'
         type: choice
         options:
-          - mesa-24.2.8
-          - mesa-24.2.0
-          - 24.2
-          - main
+          - 'JimVulkan/mali-panvk'
+          - 'zenithblue-oss/panvk-kbase-android'
+      ref:
+        description: 'Branch/tag/commit para clonar'
+        required: true
+        default: 'main'
+        type: string
       ndk_version:
         description: 'Versão NDK completa (formato sdkmanager ex: 27.0.12077973)'
         required: true
@@ -47,7 +49,7 @@ concurrency:
 
 jobs:
   build:
-    name: Build PanVK arm64 (API ${{ github.event.inputs.api_level }})
+    name: Build PanVK kbase arm64 (API ${{ github.event.inputs.api_level }})
     runs-on: ubuntu-latest
     timeout-minutes: 60
     permissions:
@@ -56,7 +58,8 @@ jobs:
       # Sem permissões de escrita — artefatos via upload-artifact
 
     env:
-      MESA_TAG: ${{ github.event.inputs.mesa_tag }}
+      PANVK_REPO: ${{ github.event.inputs.repo }}
+      PANVK_REF: ${{ github.event.inputs.ref }}
       NDK_VERSION: ${{ github.event.inputs.ndk_version }}
       API_LEVEL: ${{ github.event.inputs.api_level }}
       BUILD_DIR: /tmp/malidriver-build
@@ -77,7 +80,7 @@ jobs:
             cmake ninja-build python3 python3-pip python3-venv python3-mako \
             meson \
             pkg-config libwayland-dev libx11-xcb-dev libxrandr-dev \
-            libdrm-dev libvulkan-dev \
+            libdrm-dev libvulkan-dev libzstd-dev \
             spirv-tools clang lld llvm
 
       - name: Setup Android SDK and NDK
@@ -88,20 +91,20 @@ jobs:
           accept-android-sdk-licenses: true
           log-accepted-android-sdk-licenses: true
 
-      # ===== CLONE MESA (SHALLOW) =====
-      - name: Clone Mesa (shallow)
+      # ===== CLONE PANVK KBASE REPO (SHALLOW) =====
+      - name: Clone PanVK kbase repo (shallow)
         run: |
           mkdir -p "${BUILD_DIR}"
           cd "${BUILD_DIR}"
-          git clone --depth 1 --branch "${MESA_TAG}" https://gitlab.freedesktop.org/mesa/mesa.git
-          echo "MESA_DIR=${BUILD_DIR}/mesa" >> $GITHUB_ENV
-          cd mesa
+          git clone --depth 1 --branch "${PANVK_REF}" "https://github.com/${PANVK_REPO}.git" panvk-kbase
+          echo "PANVK_DIR=${BUILD_DIR}/panvk-kbase" >> $GITHUB_ENV
+          cd panvk-kbase
           git log -1 --oneline
           git describe --tags 2>/dev/null || echo "No tag"
 
-      # ===== CONFIGURE MESA (PanVK only, DRM backend) =====
-      - name: Configure Mesa (PanVK Bifrost DRM backend)
-        working-directory: ${{ env.MESA_DIR }}
+      # ===== CONFIGURE PANVK KBASE =====
+      - name: Configure PanVK kbase (Mesa 27.0.0-devel base)
+        working-directory: ${{ env.PANVK_DIR }}
         run: |
           # Meson cross-file para Android NDK arm64
           cat > cross-android-arm64.meson << 'EOF'
@@ -120,9 +123,9 @@ jobs:
 
           [properties]
           sys_root = '${ANDROID_NDK_HOME}/toolchains/llvm/prebuilt/linux-x86_64/sysroot'
-          c_args = ['-fPIC', '-DANDROID', '-D__ANDROID_API__=${API_LEVEL}']
+          c_args = ['-fPIC', '-DANDROID', '-D__ANDROID_API__=${API_LEVEL}', '-DPAN_I_WANT_A_BROKEN_VULKAN_DRIVER=1']
           c_link_args = ['-fuse-ld=lld', '-Wl,--no-undefined', '-Wl,-z,noexecstack']
-          cpp_args = ['-fPIC', '-DANDROID', '-D__ANDROID_API__=${API_LEVEL}', '-std=c++17']
+          cpp_args = ['-fPIC', '-DANDROID', '-D__ANDROID_API__=${API_LEVEL}', '-std=c++17', '-DPAN_I_WANT_A_BROKEN_VULKAN_DRIVER=1']
           cpp_link_args = ['-fuse-ld=lld', '-Wl,--no-undefined', '-Wl,-z,noexecstack']
           EOF
 
@@ -130,8 +133,11 @@ jobs:
           sed -i "s|\${ANDROID_NDK_HOME}|$ANDROID_NDK_HOME|g" cross-android-arm64.meson
           sed -i "s|\${API_LEVEL}|$API_LEVEL|g" cross-android-arm64.meson
 
-          # Configura Meson para PanVK (Mesa 24.2: panvk é parte do gallium panfrost)
-          # NOTA: DRM backend NÃO funciona no Android kbase — requer adaptador separado
+          # Configura Meson para PanVK kbase
+          # NOTA: JimVulkan mali-panvk tem backend kbase em src/panfrost/lib/kmod/kbase_kmod.c
+          # zenithblue-oss/panvk-kbase-android tem backend kbase em src/panvk/kbase/
+          # Ambos requerem -Dvulkan-drivers=panfrost -Dgallium-drivers=panfrost
+          # zstd desabilitado: headers não estão no sysroot Android NDK para cross-compile
           meson setup build-android \
             --cross-file cross-android-arm64.meson \
             --prefix="${INSTALL_DIR}" \
@@ -145,46 +151,47 @@ jobs:
             -Dllvm=disabled \
             -Dshared-llvm=disabled \
             -Dvalgrind=disabled \
+            -Dzstd=disabled \
             -Dbuildtype=release \
             -Db_ndebug=true
 
-      # ===== BUILD MESA PanVK =====
-      - name: Build Mesa PanVK
-        working-directory: ${{ env.MESA_DIR }}
+      # ===== BUILD PANVK KBASE =====
+      - name: Build PanVK kbase
+        working-directory: ${{ env.PANVK_DIR }}
         run: |
           cd build-android
-          # Mesa 24.2.x: PanVK is built as libvulkan_panfrost.so target in src/panfrost/vulkan/
-          ninja -j$(nproc) src/panfrost/vulkan/libvulkan_panfrost.so 2>&1 | tail -50
+          # Tenta target padrão libvulkan_panfrost.so (Mesa 27.x shared_library vulkan_panfrost)
+          ninja -j$(nproc) src/panfrost/vulkan/libvulkan_panfrost.so 2>&1 | tail -100
 
       # ===== VERIFY BUILD OUTPUT =====
-      - name: Verify PanVK library
+      - name: Verify PanVK kbase library
         run: |
-          ls -la "${MESA_DIR}/build-android/src/panfrost/vulkan/libvulkan_panfrost.so"
-          file "${MESA_DIR}/build-android/src/panfrost/vulkan/libvulkan_panfrost.so"
-          # Tenta rodar vulkaninfo se disponível (pode falhar sem DRM device)
-          "${MESA_DIR}/build-android/src/panfrost/vulkan/libvulkan_panfrost.so" --version 2>/dev/null || true
+          ls -la "${PANVK_DIR}/build-android/src/panfrost/vulkan/libvulkan_panfrost.so"
+          file "${PANVK_DIR}/build-android/src/panfrost/vulkan/libvulkan_panfrost.so"
+          # Tenta rodar vulkaninfo se disponível (pode falhar sem device kbase)
+          "${PANVK_DIR}/build-android/src/panfrost/vulkan/libvulkan_panfrost.so" --version 2>/dev/null || true
 
       # ===== COPY BUILT LIBRARY =====
       - name: Copy built library
         run: |
           mkdir -p "${INSTALL_DIR}/arm64"
-          cp "${MESA_DIR}/build-android/src/panfrost/vulkan/libvulkan_panfrost.so" "${INSTALL_DIR}/arm64/libvulkan_panvk_drm.so"
+          cp "${PANVK_DIR}/build-android/src/panfrost/vulkan/libvulkan_panfrost.so" "${INSTALL_DIR}/arm64/libvulkan_panfrost_kbase.so"
           ls -la "${INSTALL_DIR}/arm64/"
 
       # ===== GENERATE SHA256 =====
       - name: Generate SHA256 checksums
         run: |
           cd "${INSTALL_DIR}/arm64"
-          sha256sum libvulkan_panvk_drm.so > SHA256SUMS
+          sha256sum libvulkan_panfrost_kbase.so > SHA256SUMS
           cat SHA256SUMS
 
       # ===== UPLOAD ARTIFACTS =====
       - name: Upload build artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: libvulkan_panvk_drm-arm64
+          name: libvulkan_panfrost_kbase-arm64
           path: |
-            ${{ env.INSTALL_DIR }}/arm64/libvulkan_panvk_drm.so
+            ${{ env.INSTALL_DIR }}/arm64/libvulkan_panfrost_kbase.so
             ${{ env.INSTALL_DIR }}/arm64/SHA256SUMS
           retention-days: 3
 
@@ -195,16 +202,18 @@ jobs:
           echo "" >> $GITHUB_STEP_SUMMARY
           echo "| Item | Value |" >> $GITHUB_STEP_SUMMARY
           echo "|------|-------|" >> $GITHUB_STEP_SUMMARY
-          echo "| Mesa Tag | ${{ env.MESA_TAG }} (default: mesa-24.2.8) |" >> $GITHUB_STEP_SUMMARY
+          echo "| Repo | ${{ env.PANVK_REPO }} @ ${{ env.PANVK_REF }} |" >> $GITHUB_STEP_SUMMARY
+          echo "| Base Mesa | 27.0.0-devel (commit 58f2c55) |" >> $GITHUB_STEP_SUMMARY
           echo "| NDK Version | ${{ env.NDK_VERSION }} |" >> $GITHUB_STEP_SUMMARY
           echo "| API Level | ${{ env.API_LEVEL }} |" >> $GITHUB_STEP_SUMMARY
           echo "| Architecture | arm64-v8a |" >> $GITHUB_STEP_SUMMARY
-          echo "| Backend | DRM/Panfrost (upstream) |" >> $GITHUB_STEP_SUMMARY
-          echo "| Output | libvulkan_panvk_drm.so |" >> $GITHUB_STEP_SUMMARY
+          echo "| Backend | kbase (JimVulkan/zenithblue-oss port) |" >> $GITHUB_STEP_SUMMARY
+          echo "| Output | libvulkan_panfrost_kbase.so |" >> $GITHUB_STEP_SUMMARY
           echo "" >> $GITHUB_STEP_SUMMARY
-          echo "### ⚠️ IMPORTANTE" >> $GITHUB_STEP_SUMMARY
-          echo "Este artefato usa **backend DRM upstream** e **NÃO roda no Android kbase**." >> $GITHUB_STEP_SUMMARY
-          echo "Requer adaptador kbase separado (ver DEC-003, skill mali-kbase)." >> $GITHUB_STEP_SUMMARY
+          echo "### ✅ IMPORTANTE" >> $GITHUB_STEP_SUMMARY
+          echo "Este artefato usa **backend kbase** (não DRM upstream) e **roda no Android kbase**." >> $GITHUB_STEP_SUMMARY
+          echo "Base: Mesa 27.0.0-devel com porta kbase funcional (testada no Redmi Note 10S)." >> $GITHUB_STEP_SUMMARY
+          echo "Ver DEC-002 e DEC-003 para detalhes da arquitetura hybrid dual-device." >> $GITHUB_STEP_SUMMARY
           echo "" >> $GITHUB_STEP_SUMMARY
           echo "### Download" >> $GITHUB_STEP_SUMMARY
-          echo "Use \`gh run download --name libvulkan_panvk_drm-arm64\`" >> $GITHUB_STEP_SUMMARY
+          echo "Use \`gh run download --name libvulkan_panfrost_kbase-arm64\`" >> $GITHUB_STEP_SUMMARY

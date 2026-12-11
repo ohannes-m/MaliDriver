@@ -146,7 +146,7 @@ jobs:
             --prefix="${INSTALL_DIR}" \
             -Dvulkan-drivers=panfrost \
             -Dgallium-drivers=panfrost \
-            -Dplatforms=egl \
+            -Dplatforms=android \
             -Dglx=disabled \
             -Degl=disabled \
             -Dllvm=disabled \

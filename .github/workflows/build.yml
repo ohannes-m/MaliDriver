@@ -79,12 +79,12 @@ jobs:
             libdrm-dev libvulkan-dev \
             spirv-tools clang lld llvm
 
-      - name: Setup Android NDK
+      - name: Setup Android SDK and NDK
         uses: android-actions/setup-android@v3
         with:
-          ndk-version: ${{ env.NDK_VERSION }}
-          api-level: ${{ env.API_LEVEL }}
-          arch: arm64
+          cmdline-tools-version: 'latest'
+          packages: 'platforms;android-${{ env.API_LEVEL }} build-tools;34.0.0 ndk;${{ env.NDK_VERSION }}'
+          accept-android-sdk-licenses: true
 
       # ===== CLONE MESA (SHALLOW) =====
       - name: Clone Mesa (shallow)

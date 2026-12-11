@@ -130,12 +130,12 @@ jobs:
           sed -i "s|\${ANDROID_NDK_HOME}|$ANDROID_NDK_HOME|g" cross-android-arm64.meson
           sed -i "s|\${API_LEVEL}|$API_LEVEL|g" cross-android-arm64.meson
 
-          # Configura Meson para PanVK apenas (backend DRM/Panfrost upstream)
+          # Configura Meson para PanVK (Mesa 24.2: panvk é parte do gallium panfrost)
           # NOTA: DRM backend NÃO funciona no Android kbase — requer adaptador separado
           meson setup build-android \
             --cross-file cross-android-arm64.meson \
             --prefix="${INSTALL_DIR}" \
-            -Dvulkan-drivers=panvk \
+            -Dvulkan-drivers=panfrost \
             -Dgallium-drivers=panfrost \
             -Dplatforms= \
             -Ddri3=disabled \

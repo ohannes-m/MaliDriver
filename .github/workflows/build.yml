@@ -140,7 +140,8 @@ jobs:
           # zstd desabilitado: headers não estão no sysroot Android NDK para cross-compile
           # platforms=android é a opção válida (allowed: auto, x11, wayland, haiku, android, windows, macos)
           # opencl/clc desabilitados: CLC requer LLVM, mas LLVM cross-compile é complexo
-          # -Dllvm=disabled precisa de -Dopencl=disabled -Dclc=disabled para não falhar
+          # -Dllvm=disabled precisa de -Dclc=disabled para não falhar
+          # opencl option não existe neste Mesa 27.0.0-devel
           meson setup build-android \
             --cross-file cross-android-arm64.meson \
             --prefix="${INSTALL_DIR}" \
@@ -151,7 +152,6 @@ jobs:
             -Degl=disabled \
             -Dllvm=disabled \
             -Dshared-llvm=disabled \
-            -Dopencl=disabled \
             -Dclc=disabled \
             -Dvalgrind=disabled \
             -Dzstd=disabled \

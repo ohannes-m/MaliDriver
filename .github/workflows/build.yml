@@ -23,14 +23,14 @@ on:
           - 24.2
           - main
       ndk_version:
-        description: 'Versão NDK (instalada no runner)'
+        description: 'Versão NDK completa (formato sdkmanager ex: 27.0.12077973)'
         required: true
-        default: 'r27c'
+        default: '27.0.12077973'
         type: choice
         options:
-          - r27c
-          - r26d
-          - r25c
+          - '27.0.12077973'
+          - '26.1.10909125'
+          - '25.2.9519653'
       api_level:
         description: 'API Level alvo (Android 13 = 33)'
         required: true
